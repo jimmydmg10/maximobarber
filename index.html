@@ -488,10 +488,22 @@ async function pintarAgenda() {
       const a = b.desde ? toMin(b.desde) : desde, z = b.hasta ? toMin(b.hasta) : hasta;
       return `<div style="position:absolute;left:2px;right:2px;top:${(a - desde) * PX_MIN}px;height:${(z - a) * PX_MIN}px;background:#2a2a33;border-radius:8px;font-size:12px;padding:4px;color:var(--mut);font-weight:700">🚫 ${esc(b.motivo || 'Bloqueado')}</div>`;
     }).join('');
-    const cs = citas.filter(c => c.peluquero_id == p.id && c.estado !== 'cancelada').map(c => {
+    // Citas del barbero, incluidas canceladas. Si se pisan, la casilla se divide en columnas.
+    const ev = citas.filter(c => c.peluquero_id == p.id).map(c => ({ c, a: toMin(c.hora), z: toMin(c.hora) + c.duracion_min, baja: ['cancelada', 'no_presentado'].includes(c.estado) ? 1 : 0 }))
+      .sort((x, y) => x.a - y.a || x.baja - y.baja);
+    let grupo = null, finGrupo = -1; const grupos = [];
+    for (const e of ev) { if (!grupo || e.a >= finGrupo) { grupo = []; grupos.push(grupo); finGrupo = e.z; } else finGrupo = Math.max(finGrupo, e.z); grupo.push(e); }
+    for (const g of grupos) { const carriles = []; for (const e of g) { let k = carriles.findIndex(fin => fin <= e.a); if (k < 0) { k = carriles.length; carriles.push(0); } carriles[k] = e.z; e.k = k; } g.forEach(e => e.n = carriles.length); }
+    const cs = ev.map(({ c, k, n }) => {
       const [et, ec] = ESTADOS[c.estado]; const top = (toMin(c.hora) - desde) * PX_MIN, hh = Math.max(c.duracion_min * PX_MIN - 2, 22);
+      const pos = `left:calc(${(k * 100 / n).toFixed(3)}% + 2px);width:calc(${(100 / n).toFixed(3)}% - 4px);`;
+      const fs = n > 1 ? 11 : 12;
+      if (c.estado === 'cancelada') {
+        return `<div data-c="${c.id}" style="position:absolute;${pos}top:${top}px;height:${hh}px;background:repeating-linear-gradient(45deg,rgba(255,59,92,.18),rgba(255,59,92,.18) 6px,rgba(255,59,92,.06) 6px,rgba(255,59,92,.06) 12px);border:1px dashed var(--bad);border-left:5px solid var(--bad);border-radius:8px;padding:3px 5px;font-size:${fs}px;overflow:hidden;cursor:pointer;opacity:.85">
+          <b style="text-decoration:line-through">${hm(c.hora)} ${esc(c.nombre)}</b><br><span style="color:var(--bad);font-weight:800">❌ Cancelada${c.motivo_cancelacion === 'cliente' ? ' (cliente)' : ' (barbería)'}</span></div>`;
+      }
       const tachado = c.estado === 'no_presentado' ? 'text-decoration:line-through;opacity:.6;' : c.estado === 'terminada' ? 'opacity:.55;' : '';
-      return `<div data-c="${c.id}" style="position:absolute;left:2px;right:2px;top:${top}px;height:${hh}px;background:${p.color}30;border-left:5px solid ${c.estado === 'reservada' ? p.color : ec};border-radius:8px;padding:3px 5px;font-size:12px;overflow:hidden;cursor:pointer;${tachado}">
+      return `<div data-c="${c.id}" style="position:absolute;${pos}top:${top}px;height:${hh}px;background:${p.color}30;border-left:5px solid ${c.estado === 'reservada' ? p.color : ec};border-radius:8px;padding:3px 5px;font-size:${fs}px;overflow:hidden;cursor:pointer;${tachado}">
         <b>${hm(c.hora)} ${esc(c.nombre)}</b>${c.origen === 'web' ? ' 🌐' : ''}<br><span>${esc(c.servicio_nombre)}</span>${c.estado !== 'reservada' ? `<br><span style="color:${ec};font-weight:700">${et}</span>` : ''}</div>`;
     }).join('');
     return `<div style="flex:1;min-width:110px"><div style="text-align:center;font-weight:900;padding:7px 0;margin:0 2px 4px;border-radius:10px;background:${p.color};color:#000">${esc(p.nombre)}</div>
@@ -508,8 +520,8 @@ async function pintarAgenda() {
     <div class="card" style="padding:8px;overflow-x:auto"><div style="display:flex;min-width:${60 + pels.length * 110}px">
       <div style="width:44px;flex:0 0 44px"><div style="height:40px"></div><div style="position:relative;height:${alto}px">${horasCol}</div></div>
       ${pels.map(col).join('')}</div>
-      <p class="mut" style="margin:8px 0 0">Toca un hueco para crear cita · toca una cita para gestionarla · 🌐 = reservada por la web</p></div>
-    ${canceladas.length ? `<div class="card"><h3 style="margin-top:0">Canceladas este día</h3>${canceladas.map(c => `<div class="mut">${hm(c.hora)} · ${esc(c.nombre)} · ${esc(c.servicio_nombre)} · ${c.motivo_cancelacion === 'cliente' ? 'por el cliente' : 'por la barbería'}</div>`).join('')}</div>` : ''}`;
+      <p class="mut" style="margin:8px 0 0">Toca un hueco para crear cita · toca una cita para gestionarla · 🌐 = reservada por la web · ❌ = cancelada (el hueco queda libre)</p></div>
+    `;
 
   $('#ant').onclick = () => { I.fecha = addDays(I.fecha, -1); pintarAgenda(); };
   $('#sigd').onclick = () => { I.fecha = addDays(I.fecha, 1); pintarAgenda(); };
