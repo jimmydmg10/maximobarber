@@ -374,7 +374,7 @@ document.addEventListener('DOMContentLoaded', () => { if (ES_IOS && !ES_APP) set
 
 // ============================== APP INTERNA: AGENDA + CLIENTES + ADMIN ==============================
 const I = { tab: 'agenda', fecha: hoyStr(), peluqueros: [], servicios: [], horarios: [], admin: false, adminTab: 'caja', citas: [], bloqueos: [], misIds: new Set() };
-const ESTADOS = { reservada: ['Reservada', '#6c757d'], llego: ['Ha llegado', '#3a9d6e'], terminada: ['Terminada', '#9aa0a6'], cancelada: ['Cancelada', '#d1495b'], no_presentado: ['No presentado', '#e09b3d'] };
+const ESTADOS = { reservada: ['Reservada', '#6c757d'], llego: ['Ha llegado', '#3a9d6e'], terminada: ['Realizado', '#22E07A'], cancelada: ['Cancelada', '#d1495b'], no_presentado: ['No presentado', '#e09b3d'] };
 const PX_MIN = 2.2; // alto en px por minuto en la agenda
 
 async function init() {
@@ -479,44 +479,50 @@ async function pintarAgenda() {
   });
 }
 
+function refrescarVista() {
+  if (I.tab === 'agenda') pintarAgenda();
+  else if (I.tab === 'admin') pintarAdmin();
+  else if (I.tab === 'clientes') pintarClientes();
+}
+
 async function abrirCita(id) {
-  const c = I.citas.find(x => x.id == id); if (!c) return;
+  const c = (await DB.sel('citas', { eq: { id } }))[0]; if (!c) return;
   let cli = null, hist = [];
   if (c.telefono) { hist = await DB.sel('citas', { eq: { telefono: c.telefono } }); cli = (await DB.sel('clientes', { eq: { telefono: c.telefono } }))[0]; }
   const visitas = hist.filter(x => ['terminada', 'llego'].includes(x.estado)).length;
   const noShow = hist.filter(x => x.estado === 'no_presentado').length;
   const [et, ec] = ESTADOS[c.estado];
   const tel = c.telefono ? `<a href="tel:${c.telefono}">📞 ${c.telefono}</a> · <a target="_blank" href="https://wa.me/${c.telefono.startsWith('+') ? c.telefono.slice(1) : '34' + c.telefono}">WhatsApp</a>` : '';
+  const est = (k, txt, cls) => `<button class="btn ${cls}" data-a="${k}" style="${c.estado === k ? 'outline:3px solid #fff;outline-offset:2px' : ''}">${txt}${c.estado === k ? ' ✓' : ''}</button>`;
   const m = modal(`<div class="row" style="justify-content:space-between"><h2 style="margin:0">${esc(c.nombre)}</h2><span class="pill" style="background:${ec};color:#fff;flex:0">${et}</span></div>
     <p>${tel}</p>
-    <p><b>${esc(c.servicio_nombre)}</b> · ${euro(c.precio)}<br><span>${fechaLarga(c.fecha)}</span> · ${hm(c.hora)}–${toHHMM(toMin(c.hora) + c.duracion_min)} · ${esc(pelNom(c.peluquero_id))}</p>
+    <p><b>${esc(c.servicio_nombre)}</b> · ${euro(c.precio)}<br>${fechaLarga(c.fecha)} · ${hm(c.hora)}–${toHHMM(toMin(c.hora) + c.duracion_min)} · ${esc(pelNom(c.peluquero_id))}</p>
     ${c.notas ? `<div class="banner">📝 ${esc(c.notas)}</div>` : ''}
     ${cli?.alergias ? `<div class="banner red">⚠️ Ojo: <b>${esc(cli.alergias)}</b></div>` : ''}
     ${cli?.formula_color ? `<div class="banner blue">✂️ Cómo se corta: <b>${esc(cli.formula_color)}</b></div>` : ''}
     <p class="mut">${visitas} visitas${noShow ? ` · <b style="color:var(--warn)">⚠️ ${noShow} no presentado${noShow > 1 ? 's' : ''}</b>` : ''}${c.origen === 'web' ? ' · reservó por la web' : ''}</p>
-    <div class="row" style="margin-bottom:8px">
-      ${c.estado === 'reservada' ? '<button class="btn ok" data-a="llego">Ha llegado</button>' : ''}
-      ${['reservada', 'llego'].includes(c.estado) ? '<button class="btn" data-a="terminada">Terminada</button>' : ''}
+    <h3 style="margin-top:6px">Marcar como</h3>
+    <div class="grid2" style="margin-bottom:10px">
+      ${est('llego', '🙋 Ha llegado', 'ok')}${est('terminada', '✂️ Realizado', '')}
+      ${est('no_presentado', '🚫 No presentado', 'warn')}${est('cancelada', '❌ Cancelada', 'bad')}
     </div>
-    <div class="row" style="margin-bottom:8px">
-      ${c.estado === 'reservada' ? '<button class="btn warn sm" data-a="no_presentado">No presentado</button><button class="btn bad sm" data-a="cancelar">Cancelar</button>' : ''}
-      ${['reservada', 'llego'].includes(c.estado) ? '<button class="btn sec sm" data-a="mover">Mover</button>' : ''}
-      ${c.estado !== 'reservada' ? '<button class="btn sec sm" data-a="reset">Volver a reservada</button>' : ''}
-    </div>
-    <div class="row">${c.telefono ? '<button class="btn sec sm" data-a="ficha">Ficha de cliente</button>' : ''}<button class="btn sec sm" data-a="cerrar">Cerrar</button></div>`);
+    ${c.estado !== 'reservada' ? '<button class="btn sec full" data-a="reservada" style="margin-bottom:8px">↩ Volver a reservada</button>' : ''}
+    <div class="row">${['reservada', 'llego'].includes(c.estado) ? '<button class="btn sec sm" data-a="mover">Mover</button>' : ''}${c.telefono ? '<button class="btn sec sm" data-a="ficha">Ficha</button>' : ''}<button class="btn sec sm" data-a="cerrar">Cerrar</button></div>`);
   $$('[data-a]', m).forEach(b => b.onclick = async () => {
     const a = b.dataset.a;
     if (a === 'cerrar') return m.remove();
     if (a === 'ficha') { m.remove(); irTab('clientes'); return abrirFicha(cli?.id, c.telefono); }
     if (a === 'mover') { m.remove(); return moverCita(c); }
-    if (a === 'cancelar') {
+    if (a === c.estado) return m.remove();
+    if (a === 'cancelada') {
       m.remove(); const mm = modal(`<h2>Cancelar cita</h2><p>${esc(c.nombre)} · ${hm(c.hora)}</p><p>¿Quién cancela?</p><div class="row"><button class="btn sec" data-m="cliente">El cliente</button><button class="btn sec" data-m="salon">Nosotros</button></div>`);
-      $$('[data-m]', mm).forEach(x => x.onclick = async () => { await DB.upd('citas', c.id, { estado: 'cancelada', motivo_cancelacion: x.dataset.m }); mm.remove(); toast('Cita cancelada'); pintarAgenda(); });
+      $$('[data-m]', mm).forEach(x => x.onclick = async () => { await DB.upd('citas', c.id, { estado: 'cancelada', motivo_cancelacion: x.dataset.m }); mm.remove(); toast('Cita cancelada'); refrescarVista(); });
       return;
     }
-    const patch = a === 'reset' ? { estado: 'reservada', motivo_cancelacion: null, llegada_at: null } : { estado: a };
+    const patch = { estado: a, motivo_cancelacion: null };
     if (a === 'llego') patch.llegada_at = new Date().toISOString();
-    await DB.upd('citas', c.id, patch); m.remove(); pintarAgenda();
+    if (a === 'reservada') patch.llegada_at = null;
+    await DB.upd('citas', c.id, patch); m.remove(); toast(`Marcada: ${ESTADOS[a][0]}`); refrescarVista();
   });
 }
 
@@ -548,6 +554,7 @@ async function pintarNueva(pre = {}) {
   v.innerHTML = `<div class="card"><h2>Nueva cita</h2>
     <label>Cliente (busca por nombre o teléfono)</label><input id="nb" placeholder="Escribe para buscar…" autocomplete="off" value="${esc(st.cliente?.nombre || '')}"><div id="sug"></div>
     <div class="row"><div><label>Nombre</label><input id="nn" value="${esc(st.cliente?.nombre || '')}"></div><div><label>Teléfono</label><input id="nt" type="tel" value="${esc(st.cliente?.telefono || '')}"></div></div>
+    <div id="ncheck"></div>
     <label>Email (opcional, para mandar confirmación)</label><input id="ne" type="email" value="${esc(st.cliente?.email || '')}">
     <label>Servicios</label><div class="chips" id="ns">${I.servicios.filter(s => s.activo).map(s => `<button class="chip" data-s="${s.id}">${icono(s.nombre)} ${esc(s.nombre)}</button>`).join('')}</div>
     <div class="row"><div><label>Duración (min)</label><input id="nd" type="number" min="5" step="5" value="30"></div><div><label>Precio (€)</label><input id="npr" type="number" step="0.5" value="0"></div></div>
@@ -589,9 +596,32 @@ async function pintarNueva(pre = {}) {
       const todos = await DB.sel('clientes', { order: 'nombre' });
       const r = todos.filter(c => c.nombre.toLowerCase().includes(q) || (c.telefono || '').includes(q)).slice(0, 6);
       $('#sug').innerHTML = `<div class="list" style="margin-top:6px">${r.map(c => `<div class="it" data-cl="${c.id}"><div><b>${esc(c.nombre)}</b><div class="mut">${esc(c.telefono || '')}</div></div>${c.alergias ? '<span title="Alergias">⚠️</span>' : ''}</div>`).join('') || '<div class="mut">Cliente nuevo: rellena nombre y teléfono abajo.</div>'}</div>`;
-      $$('[data-cl]').forEach(e => e.onclick = () => { const c = r.find(x => x.id == e.dataset.cl); st.cliente = c; $('#nn').value = c.nombre; $('#nt').value = c.telefono || ''; $('#ne').value = c.email || ''; $('#nb').value = c.nombre; $('#sug').innerHTML = c.alergias ? `<div class="banner" style="margin-top:6px">⚠️ Alergias: ${esc(c.alergias)}</div>` : ''; });
+      $$('[data-cl]').forEach(e => e.onclick = () => { const c = r.find(x => x.id == e.dataset.cl); st.cliente = c; $('#nn').value = c.nombre; $('#nt').value = c.telefono || ''; $('#ne').value = c.email || ''; $('#nb').value = c.nombre; $('#sug').innerHTML = ''; comprobar(); });
     }, 250);
   };
+
+  // Comprueba si el cliente ya está en fichas (por teléfono, o por nombre si no hay teléfono)
+  const buscarCliente = async (nombre, telefono) => {
+    if (telefono) return (await DB.sel('clientes', { eq: { telefono } }))[0] || null;
+    if (!nombre) return null;
+    const n = nombre.toLowerCase(); return (await DB.sel('clientes')).find(c => c.nombre.trim().toLowerCase() === n) || null;
+  };
+  let tc; const comprobar = () => {
+    clearTimeout(tc); tc = setTimeout(async () => {
+      if (!$('#nn') || !$('#ncheck')) return;
+      const nombre = $('#nn').value.trim(), telefono = normTel($('#nt').value);
+      if (!nombre && telefono.length < 9) return $('#ncheck').innerHTML = '';
+      if (telefono && telefono.replace('+', '').length < 9) return $('#ncheck').innerHTML = '';
+      const c = await buscarCliente(nombre, telefono);
+      if (!$('#ncheck')) return;
+      $('#ncheck').innerHTML = c
+        ? `<div class="banner blue" style="margin-top:8px">✅ Ya está en fichas: <b>${esc(c.nombre)}</b>${c.telefono ? ' · ' + esc(c.telefono) : ''}${c.alergias ? `<br>⚠️ Ojo: <b>${esc(c.alergias)}</b>` : ''}</div>`
+        : `<div class="banner" style="margin-top:8px">🆕 Cliente nuevo: se añadirá a fichas al guardar la cita.</div>`;
+      if (c && !$('#ne').value && c.email) $('#ne').value = c.email;
+    }, 350);
+  };
+  $('#nn').oninput = comprobar; $('#nt').oninput = comprobar;
+  if (st.cliente) comprobar();
 
   $('#ng').onclick = async () => {
     const nombre = $('#nn').value.trim(), telefono = normTel($('#nt').value), hora = $('#nlib').checked ? $('#nhl').value : st.hora;
@@ -599,11 +629,19 @@ async function pintarNueva(pre = {}) {
     if (!hora) return toast('Elige una hora');
     const ss = st.serv.map(id => I.servicios.find(s => s.id == id));
     const p = { fecha: st.fecha, hora, duracion: +$('#nd').value || 30, peluquero_id: +$('#np').value, servicio_ids: st.serv, servicio_nombre: ss.map(s => s.nombre).join(' + ') || 'Cita', precio: +$('#npr').value || 0, nombre, telefono, email: $('#ne').value.trim(), notas: $('#nx').value.trim(), origen: 'manual' };
+    // Asegura que el cliente esté en fichas
+    let cli = null;
+    try {
+      cli = await buscarCliente(nombre, telefono);
+      if (!cli) { cli = await DB.ins('clientes', { nombre, telefono: telefono || null, email: p.email || null }); toast(`🆕 ${nombre} añadido a fichas`); }
+      else if (p.email && !cli.email) await DB.upd('clientes', cli.id, { email: p.email });
+    } catch (e) { console.warn('ficha cliente', e); }
     const r = await DB.reservar(p);
+    if (r.ok && cli?.id) { try { await DB.upd('citas', r.id, { cliente_id: cli.id }); } catch (e) { } }
     if (!r.ok) {
       if (r.error === 'ocupado' || r.error === 'bloqueado') {
         if (!await confirmar(`${pelNom(p.peluquero_id)} ya tiene algo a esa hora. ¿Guardarla igualmente (solapada)?`, 'Guardar igual')) return;
-        await DB.ins('citas', { fecha: p.fecha, hora: p.hora, duracion_min: p.duracion, peluquero_id: p.peluquero_id, servicio_ids: p.servicio_ids, servicio_nombre: p.servicio_nombre, precio: p.precio, nombre, telefono, email: p.email || null, notas: p.notas, origen: 'manual' });
+        await DB.ins('citas', { fecha: p.fecha, hora: p.hora, duracion_min: p.duracion, peluquero_id: p.peluquero_id, servicio_ids: p.servicio_ids, servicio_nombre: p.servicio_nombre, precio: p.precio, cliente_id: cli?.id ?? null, nombre, telefono, email: p.email || null, notas: p.notas, origen: 'manual' });
       } else return toast('No se ha podido guardar: ' + r.error);
     }
     if (p.email) enviarEmail({ to_email: p.email, nombre, fecha: fechaLarga(p.fecha), hora: p.hora, servicio: p.servicio_nombre, peluquero: pelNom(p.peluquero_id), precio: euro(p.precio) });
@@ -645,10 +683,11 @@ async function abrirFicha(id, telefono) {
     <label>✂️ Cómo se corta</label><textarea id="fc" placeholder="Ej. degradado del 0 al 2, arriba tijera, barba al 3">${esc(c.formula_color || '')}</textarea>
     <label>⚠️ Alergias / piel sensible</label><input id="fa" value="${esc(c.alergias || '')}" placeholder="Ej. irritación con navaja, alergia a tintes">
     <label>Notas</label><textarea id="fx" placeholder="Preferencias, de qué equipo es, lo que sea…">${esc(c.notas || '')}</textarea>
-    <div class="row" style="margin-top:12px"><button class="btn sec" data-x>Cerrar</button>${c.id ? '<button class="btn sec" data-cita>+ Cita</button>' : ''}<button class="btn" data-ok>Guardar</button></div>
-    ${hist.length ? `<h3>Historial</h3><table>${hist.slice(0, 30).map(x => `<tr><td>${fechaCorta(x.fecha)}</td><td>${esc(x.servicio_nombre)}<div class="mut">${esc(pelNom(x.peluquero_id))}</div></td><td><span class="pill" style="background:${ESTADOS[x.estado][1]};color:#fff">${ESTADOS[x.estado][0]}</span></td></tr>`).join('')}</table>` : ''}`);
+    <div class="row" style="margin-top:12px"><button class="btn sec" data-x>Cerrar</button>${c.id ? '<button class="btn sec" data-nuevacita>+ Cita</button>' : ''}<button class="btn" data-ok>Guardar</button></div>
+    ${hist.length ? `<h3>Historial <span class="mut">(toca una cita)</span></h3><table>${hist.slice(0, 30).map(x => `<tr data-cita="${x.id}" style="cursor:pointer"><td>${fechaCorta(x.fecha)}</td><td>${esc(x.servicio_nombre)}<div class="mut">${esc(pelNom(x.peluquero_id))}</div></td><td><span class="pill" style="background:${ESTADOS[x.estado][1]};color:#fff">${ESTADOS[x.estado][0]}</span></td></tr>`).join('')}</table>` : ''}`);
   $('[data-x]', m).onclick = () => m.remove();
-  if ($('[data-cita]', m)) $('[data-cita]', m).onclick = () => { m.remove(); I.tab = 'nueva'; $$('.tabs.main button').forEach(b => b.classList.toggle('on', b.dataset.t === 'nueva')); pintarNueva({ cliente: c }); };
+  $$('tr[data-cita]', m).forEach(r => r.onclick = () => { m.remove(); abrirCita(+r.dataset.cita); });
+  if ($('[data-nuevacita]', m)) $('[data-nuevacita]', m).onclick = () => { m.remove(); I.tab = 'nueva'; $$('.tabs.main button').forEach(b => b.classList.toggle('on', b.dataset.t === 'nueva')); pintarNueva({ cliente: c }); };
   $('[data-ok]', m).onclick = async () => {
     const row = { nombre: $('#fn', m).value.trim(), telefono: normTel($('#ft', m).value) || null, email: $('#fe', m).value.trim() || null, alergias: $('#fa', m).value.trim() || null, formula_color: $('#fc', m).value.trim() || null, notas: $('#fx', m).value.trim() || null };
     if (!row.nombre) return toast('Falta el nombre');
@@ -690,13 +729,14 @@ async function admCaja() {
     <div class="row" style="flex-wrap:nowrap"><button class="btn sec sm" id="ca" style="flex:0">‹</button><button class="btn sec sm" id="cf">${fechaLarga(f)}</button><button class="btn sec sm" id="cs" style="flex:0">›</button>${f !== hoyStr() ? '<button class="btn sm" id="ch" style="flex:0">Hoy</button>' : ''}</div>
     <div class="row" style="margin-top:12px"><div class="stat"><b>${euro(suma(previstas))}</b><span>PREVISTO</span></div><div class="stat"><b style="color:var(--ok)">${euro(suma(hechas))}</b><span>HECHO</span></div></div>
     <div class="row" style="margin-top:8px"><div class="stat"><b style="color:var(--c2)">${euro(suma(pend))}</b><span>PENDIENTE</span></div><div class="stat"><b style="color:var(--bad)">${euro(suma(perdido))}</b><span>PERDIDO</span></div></div>
-    <p class="mut">Hecho = citas marcadas como terminadas. Perdido = no presentados y cancelaciones del cliente.</p>
+    <p class="mut">Hecho = citas marcadas como realizadas. Toca una cita para cambiar su estado. Perdido = no presentados y cancelaciones del cliente.</p>
     <h3>Por barbero</h3><table>${pelsActivos().map(p => { const x = previstas.filter(c => c.peluquero_id == p.id), y = hechas.filter(c => c.peluquero_id == p.id); return `<tr><td><b style="color:${p.color}">${esc(p.nombre)}</b></td><td>${x.length} citas</td><td>Previsto <b>${euro(suma(x))}</b></td><td>Hecho <b style="color:var(--ok)">${euro(suma(y))}</b></td></tr>`; }).join('')}</table>
-    ${previstas.length ? `<h3>Detalle</h3><table>${previstas.sort((a, b) => a.hora > b.hora ? 1 : -1).map(c => `<tr><td>${hm(c.hora)}</td><td>${esc(c.nombre)}<div class="mut">${esc(c.servicio_nombre)}</div></td><td><b>${euro(c.precio)}</b></td><td><span class="pill" style="background:${ESTADOS[c.estado][1]};color:#fff">${ESTADOS[c.estado][0]}</span></td></tr>`).join('')}</table>` : '<p class="mut">No hay citas este día.</p>'}</div>`;
+    ${previstas.length ? `<h3>Detalle</h3><table>${previstas.sort((a, b) => a.hora > b.hora ? 1 : -1).map(c => `<tr data-cita="${c.id}" style="cursor:pointer"><td>${hm(c.hora)}</td><td>${esc(c.nombre)}<div class="mut">${esc(c.servicio_nombre)}</div></td><td><b>${euro(c.precio)}</b></td><td><span class="pill" style="background:${ESTADOS[c.estado][1]};color:#fff">${ESTADOS[c.estado][0]}</span></td></tr>`).join('')}</table>` : '<p class="mut">No hay citas este día.</p>'}</div>`;
   $('#ca').onclick = () => { I.fechaCaja = addDays(f, -1); admCaja(); };
   $('#cs').onclick = () => { I.fechaCaja = addDays(f, 1); admCaja(); };
   if ($('#ch')) $('#ch').onclick = () => { I.fechaCaja = hoyStr(); admCaja(); };
   $('#cf').onclick = () => { const m = modal('<h2>Elige día</h2><div id="mc"></div>'); calendario($('#mc', m), { sel: f, onPick: d => { I.fechaCaja = d; m.remove(); admCaja(); } }); };
+  $$('[data-cita]', $('#adm')).forEach(r => r.onclick = () => abrirCita(+r.dataset.cita));
 }
 
 async function admServicios() {
@@ -795,7 +835,7 @@ async function admInformes() {
     desglose = `<h3>Día a día <span class="mut">(toca un día para verlo)</span></h3><table>${filas.join('') || '<tr><td class="mut">Sin citas</td></tr>'}</table>`;
   } else {
     const lista = cs.filter(c => c.estado !== 'cancelada').sort((a, b) => a.hora > b.hora ? 1 : -1);
-    desglose = `<h3>Citas del día</h3><table>${lista.map(c => `<tr><td>${hm(c.hora)}</td><td>${esc(c.nombre)}<div class="mut">${esc(c.servicio_nombre)} · ${esc(pelNom(c.peluquero_id))}</div></td><td><b>${euro(c.precio)}</b></td><td><span class="pill" style="background:${ESTADOS[c.estado][1]};color:#fff">${ESTADOS[c.estado][0]}</span></td></tr>`).join('') || '<tr><td class="mut">Sin citas</td></tr>'}</table>`;
+    desglose = `<h3>Citas del día <span class="mut">(toca una para cambiar su estado)</span></h3><table>${lista.map(c => `<tr data-cita="${c.id}" style="cursor:pointer"><td>${hm(c.hora)}</td><td>${esc(c.nombre)}<div class="mut">${esc(c.servicio_nombre)} · ${esc(pelNom(c.peluquero_id))}</div></td><td><b>${euro(c.precio)}</b></td><td><span class="pill" style="background:${ESTADOS[c.estado][1]};color:#fff">${ESTADOS[c.estado][0]}</span></td></tr>`).join('') || '<tr><td class="mut">Sin citas</td></tr>'}</table>`;
   }
   const paso = { dia: 1, semana: 7 }[I.infModo];
   const mover = n => { if (paso) I.infFecha = addDays(f, n * paso); else { const m = new Date(d.getFullYear(), d.getMonth() + n, 1); I.infFecha = ymd(m); } admInformes(); };
@@ -816,6 +856,7 @@ async function admInformes() {
   $('#ia').onclick = () => mover(-1); $('#is').onclick = () => mover(1);
   $('#ic').onclick = () => { const m = modal('<h2>Elige un día</h2><p class="mut">Se mostrará el día, su semana o su mes según lo que tengas marcado.</p><div id="mc"></div>'); calendario($('#mc', m), { sel: f, onPick: x => { I.infFecha = x; m.remove(); admInformes(); } }); };
   $$('[data-dia]', $('#adm')).forEach(r => r.onclick = () => { I.infModo = 'dia'; I.infFecha = r.dataset.dia; admInformes(); });
+  $$('[data-cita]', $('#adm')).forEach(r => r.onclick = () => abrirCita(+r.dataset.cita));
 }
 
 init();
