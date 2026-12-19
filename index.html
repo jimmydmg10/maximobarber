@@ -344,11 +344,32 @@ function calendario(el, opts) {
   pintar();
 }
 
-function icsCita({ fecha, hora, duracion, titulo }) {
+function icsTexto({ fecha, hora, duracion, titulo }) {
   const [y, m, d] = fecha.split('-'); const ini = toMin(hora), fin = ini + duracion;
   const t = x => `${y}${m}${d}T${pad(Math.floor(x / 60))}${pad(x % 60)}00`;
-  const ics = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//AKTEC//Citas//ES\r\nBEGIN:VEVENT\r\nUID:${Date.now()}@aktec\r\nDTSTAMP:${t(ini)}\r\nDTSTART:${t(ini)}\r\nDTEND:${t(fin)}\r\nSUMMARY:${titulo}\r\nLOCATION:${CONFIG.NOMBRE}\r\nEND:VEVENT\r\nEND:VCALENDAR`;
-  return 'data:text/calendar;charset=utf-8,' + encodeURIComponent(ics);
+  const ahora = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//AKTEC//Citas//ES', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
+    'BEGIN:VEVENT', `UID:${Date.now()}@aktecsolutions.com`, `DTSTAMP:${ahora}`,
+    `DTSTART:${t(ini)}`, `DTEND:${t(fin)}`,
+    `SUMMARY:${titulo}`, `LOCATION:${CONFIG.NOMBRE}`,
+    'BEGIN:VALARM', 'TRIGGER:-PT1H', 'ACTION:DISPLAY', 'DESCRIPTION:Cita en ' + CONFIG.NOMBRE, 'END:VALARM',
+    'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+}
+// Enlace para Google Calendar (Android, ordenador o cualquiera con cuenta de Google)
+function googleCalUrl({ fecha, hora, duracion, titulo }) {
+  const ini = toMin(hora), fin = ini + duracion, f = fecha.replace(/-/g, '');
+  const t = x => `${f}T${pad(Math.floor(x / 60))}${pad(x % 60)}00`;
+  return 'https://calendar.google.com/calendar/render?action=TEMPLATE&text=' + encodeURIComponent(titulo) +
+    `&dates=${t(ini)}/${t(fin)}&ctz=Europe/Madrid&location=` + encodeURIComponent(CONFIG.NOMBRE);
+}
+// Abre el archivo .ics (iPhone lo abre en Calendario; en otros se descarga)
+function abrirIcs(datos) {
+  const ics = icsTexto(datos);
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (ios) { location.href = 'data:text/calendar;charset=utf-8,' + encodeURIComponent(ics); return; }
+  const url = URL.createObjectURL(new Blob([ics], { type: 'text/calendar;charset=utf-8' }));
+  const a = document.createElement('a'); a.href = url; a.download = 'cita-maximo-barber.ics'; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
 // ------------------------------------------------------------ INSTALAR APP (PWA)
@@ -380,6 +401,8 @@ const PX_MIN = 2.2; // alto en px por minuto en la agenda
 
 async function init() {
   $('#nombre').textContent = CONFIG.NOMBRE; document.title = CONFIG.NOMBRE + ' · Agenda';
+  const hd = document.querySelector('header.top'); hd.style.cursor = 'pointer'; hd.title = 'Ir a la agenda de hoy';
+  hd.addEventListener('click', e => { if (e.target.closest('button,a')) return; $$('.modal').forEach(m => m.remove()); I.fecha = hoyStr(); irTab('agenda'); scrollTo(0, 0); });
   $('#estado').innerHTML = DEMO ? '<span class="dot demo"></span> Modo demo' : '<span class="dot"></span> Conectando…';
   setInterval(() => { const n = new Date(); $('#reloj').textContent = `${fechaCorta(hoyStr())} ${pad(n.getHours())}:${pad(n.getMinutes())}`; }, 1000);
   $$('.tabs.main button').forEach(b => b.onclick = () => irTab(b.dataset.t));
