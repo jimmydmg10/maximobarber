@@ -122,7 +122,28 @@ const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', '
 const fechaLarga = f => { const d = parseYmd(f); const s = `${DIAS[d.getDay()]} ${d.getDate()} de ${MESES[d.getMonth()]}`; return s[0].toUpperCase() + s.slice(1); };
 const fechaCorta = s => { const [y, m, d] = s.split('-'); return `${d}/${m}/${y}`; };
 const euro = n => (Number(n) || 0).toLocaleString('es-ES', { style: 'currency', currency: 'EUR' });
-const normTel = t => String(t || '').replace(/[^\d+]/g, '');
+// Deja el teléfono limpio: los de España quedan en 9 cifras (sin +34 / 0034)
+const normTel = t => {
+  let d = String(t || '').replace(/[^\d+]/g, '');
+  if (d.startsWith('0034')) d = '+34' + d.slice(4);
+  if (/^\+34[6789]\d{8}$/.test(d)) d = d.slice(3);
+  return d;
+};
+// ¿Parece un teléfono real? Móvil/fijo de España (6,7,8,9 + 8 cifras) o internacional con +.
+// Rechaza 666666666, 600000000, 612345678, 699999991...
+function telValido(t) {
+  const d = normTel(t);
+  let n;
+  if (/^[6789]\d{8}$/.test(d)) n = d;
+  else if (/^\+\d{8,15}$/.test(d) && !d.startsWith('+34')) n = d.slice(1);
+  else return false;
+  if (new Set(n).size <= 2) return false;                                  // casi todo el mismo número
+  const fin = n.slice(-8);
+  if ('0123456789'.includes(fin) || '9876543210'.includes(fin)) return false; // 12345678, 87654321
+  if (/(\d)\1{5,}/.test(n)) return false;                                  // 6 o más cifras iguales seguidas
+  return true;
+}
+const MSG_TEL = 'Pon un número de teléfono real (móvil o fijo, 9 cifras)';
 
 function toast(msg, ms = 2600) {
   const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg;
@@ -636,6 +657,7 @@ async function pintarNueva(pre = {}) {
       const nombre = $('#nn').value.trim(), telefono = normTel($('#nt').value);
       if (!nombre && telefono.length < 9) return $('#ncheck').innerHTML = '';
       if (telefono && telefono.replace('+', '').length < 9) return $('#ncheck').innerHTML = '';
+      if (telefono && !telValido(telefono)) return $('#ncheck').innerHTML = '<div class="banner red" style="margin-top:8px">⚠️ Ese teléfono no parece real</div>';
       const c = await buscarCliente(nombre, telefono);
       if (!$('#ncheck')) return;
       $('#ncheck').innerHTML = c
@@ -650,6 +672,7 @@ async function pintarNueva(pre = {}) {
   $('#ng').onclick = async () => {
     const nombre = $('#nn').value.trim(), telefono = normTel($('#nt').value), hora = $('#nlib').checked ? $('#nhl').value : st.hora;
     if (!nombre) return toast('Falta el nombre');
+    if (telefono && !telValido(telefono)) return toast(MSG_TEL, 4000);
     if (!hora) return toast('Elige una hora');
     const ss = st.serv.map(id => I.servicios.find(s => s.id == id));
     const p = { fecha: st.fecha, hora, duracion: +$('#nd').value || 30, peluquero_id: +$('#np').value, servicio_ids: st.serv, servicio_nombre: ss.map(s => s.nombre).join(' + ') || 'Cita', precio: +$('#npr').value || 0, nombre, telefono, email: $('#ne')?.value.trim() || '', notas: $('#nx').value.trim(), origen: 'manual' };
@@ -716,6 +739,7 @@ async function abrirFicha(id, telefono) {
     const row = { nombre: $('#fn', m).value.trim(), telefono: normTel($('#ft', m).value) || null, alergias: $('#fa', m).value.trim() || null, formula_color: $('#fc', m).value.trim() || null, notas: $('#fx', m).value.trim() || null };
     if ($('#fe', m)) row.email = $('#fe', m).value.trim() || null;
     if (!row.nombre) return toast('Falta el nombre');
+    if (row.telefono && !telValido(row.telefono)) return toast(MSG_TEL, 4000);
     try { c.id ? await DB.upd('clientes', c.id, row) : await DB.ins('clientes', row); m.remove(); toast('Ficha guardada'); if (I.tab === 'clientes') pintarClientes(); }
     catch (e) { toast(String(e.message || e).includes('duplicate') ? 'Ya hay un cliente con ese teléfono' : 'Error al guardar'); }
   };
