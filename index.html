@@ -774,26 +774,48 @@ async function admAjustes() {
 }
 
 async function admInformes() {
-  const h = hoyStr(); I.mesInf = I.mesInf || h.slice(0, 7);
-  const [y, m] = I.mesInf.split('-').map(Number); const ini = `${I.mesInf}-01`, fin = `${I.mesInf}-${pad(new Date(y, m, 0).getDate())}`;
+  I.infModo = I.infModo || 'mes'; I.infFecha = I.infFecha || hoyStr();
+  const f = I.infFecha, d = parseYmd(f);
+  let ini, fin, titulo;
+  if (I.infModo === 'dia') { ini = fin = f; titulo = fechaLarga(f); }
+  else if (I.infModo === 'semana') { ini = addDays(f, -((d.getDay() + 6) % 7)); fin = addDays(ini, 6); titulo = `Semana del ${fechaCorta(ini).slice(0, 5)} al ${fechaCorta(fin)}`; }
+  else { ini = ymd(new Date(d.getFullYear(), d.getMonth(), 1)); fin = ymd(new Date(d.getFullYear(), d.getMonth() + 1, 0)); titulo = MESES[d.getMonth()][0].toUpperCase() + MESES[d.getMonth()].slice(1) + ' ' + d.getFullYear(); }
   const cs = await DB.sel('citas', { gte: { fecha: ini }, lte: { fecha: fin } });
-  const cuenta = e => cs.filter(c => c.estado === e).length;
+  const suma = a => a.reduce((s, c) => s + Number(c.precio || 0), 0);
   const hechas = cs.filter(c => c.estado === 'terminada');
-  const fact = hechas.reduce((s, c) => s + Number(c.precio || 0), 0);
-  const porPel = pelsActivos().map(p => { const x = hechas.filter(c => c.peluquero_id == p.id); return [p.nombre, x.length, x.reduce((s, c) => s + Number(c.precio || 0), 0)]; });
-  const serv = {}; hechas.forEach(c => (c.servicio_nombre || '').split(' + ').forEach(s => serv[s] = (serv[s] || 0) + 1));
+  const fact = suma(hechas);
+  const porPel = pelsActivos().map(p => { const x = hechas.filter(c => c.peluquero_id == p.id); return [p, x.length, suma(x)]; });
+  const serv = {}; hechas.forEach(c => { const ns = (c.servicio_ids || []).map(id => I.servicios.find(s => s.id == id)?.nombre).filter(Boolean); (ns.length ? ns : [c.servicio_nombre || 'Cita']).forEach(s => serv[s] = (serv[s] || 0) + 1); });
   const top = Object.entries(serv).sort((a, b) => b[1] - a[1]).slice(0, 6);
   const web = cs.filter(c => c.origen === 'web').length;
-  $('#adm').innerHTML = `<div class="card"><div class="row"><h2 style="margin:0">Informe</h2><input type="month" id="im" value="${I.mesInf}" style="flex:0;width:auto"></div>
-    <table style="margin-top:10px"><tr><td>Citas totales</td><td><b>${cs.length}</b></td></tr><tr><td>Terminadas</td><td><b>${hechas.length}</b></td></tr>
-    <tr><td>Facturado (terminadas)</td><td><b>${euro(fact)}</b></td></tr><tr><td>Ticket medio</td><td><b>${euro(hechas.length ? fact / hechas.length : 0)}</b></td></tr>
+  // desglose por día (semana o mes)
+  let desglose = '';
+  if (I.infModo !== 'dia') {
+    const filas = []; for (let x = ini; x <= fin; x = addDays(x, 1)) { const h = hechas.filter(c => c.fecha === x); const n = cs.filter(c => c.fecha === x && c.estado !== 'cancelada').length; if (n || h.length) filas.push(`<tr data-dia="${x}" style="cursor:pointer"><td>${DIAS[parseYmd(x).getDay()].slice(0, 3)} ${fechaCorta(x).slice(0, 5)}</td><td>${n} citas</td><td>${h.length} hechas</td><td><b>${euro(suma(h))}</b></td></tr>`); }
+    desglose = `<h3>Día a día <span class="mut">(toca un día para verlo)</span></h3><table>${filas.join('') || '<tr><td class="mut">Sin citas</td></tr>'}</table>`;
+  } else {
+    const lista = cs.filter(c => c.estado !== 'cancelada').sort((a, b) => a.hora > b.hora ? 1 : -1);
+    desglose = `<h3>Citas del día</h3><table>${lista.map(c => `<tr><td>${hm(c.hora)}</td><td>${esc(c.nombre)}<div class="mut">${esc(c.servicio_nombre)} · ${esc(pelNom(c.peluquero_id))}</div></td><td><b>${euro(c.precio)}</b></td><td><span class="pill" style="background:${ESTADOS[c.estado][1]};color:#fff">${ESTADOS[c.estado][0]}</span></td></tr>`).join('') || '<tr><td class="mut">Sin citas</td></tr>'}</table>`;
+  }
+  const paso = { dia: 1, semana: 7 }[I.infModo];
+  const mover = n => { if (paso) I.infFecha = addDays(f, n * paso); else { const m = new Date(d.getFullYear(), d.getMonth() + n, 1); I.infFecha = ymd(m); } admInformes(); };
+  $('#adm').innerHTML = `<div class="card"><h2>Informes</h2>
+    <div class="tabs">${[['dia', 'Día'], ['semana', 'Semana'], ['mes', 'Mes']].map(([k, n]) => `<button data-m="${k}" class="${I.infModo === k ? 'on' : ''}">${n}</button>`).join('')}</div>
+    <div class="row" style="flex-wrap:nowrap"><button class="btn sec sm" id="ia" style="flex:0">‹</button><button class="btn sec sm" id="ic">📅 ${titulo}</button><button class="btn sec sm" id="is" style="flex:0">›</button></div>
+    <div class="row" style="margin-top:12px"><div class="stat"><b style="color:var(--ok)">${euro(fact)}</b><span>FACTURADO</span></div><div class="stat"><b>${hechas.length}</b><span>SERVICIOS HECHOS</span></div></div>
+    <table style="margin-top:10px"><tr><td>Citas totales</td><td><b>${cs.length}</b></td></tr>
+    <tr><td>Ticket medio</td><td><b>${euro(hechas.length ? fact / hechas.length : 0)}</b></td></tr>
     <tr><td>Reservadas por la web</td><td><b>${web}</b> (${cs.length ? Math.round(web / cs.length * 100) : 0}%)</td></tr>
     <tr><td>Canceladas por cliente</td><td><b>${cs.filter(c => c.estado === 'cancelada' && c.motivo_cancelacion === 'cliente').length}</b></td></tr>
     <tr><td>Canceladas por la barbería</td><td><b>${cs.filter(c => c.estado === 'cancelada' && c.motivo_cancelacion !== 'cliente').length}</b></td></tr>
-    <tr><td>No presentados</td><td><b>${cuenta('no_presentado')}</b></td></tr></table>
-    <h3>Por barbero</h3><table>${porPel.map(([n, c, f]) => `<tr><td>${esc(n)}</td><td>${c} servicios</td><td><b>${euro(f)}</b></td></tr>`).join('')}</table>
-    <h3>Servicios más hechos</h3><table>${top.map(([n, c]) => `<tr><td>${esc(n)}</td><td><b>${c}</b></td></tr>`).join('') || '<tr><td class="mut">Sin datos</td></tr>'}</table></div>`;
-  $('#im').onchange = () => { I.mesInf = $('#im').value; admInformes(); };
+    <tr><td>No presentados</td><td><b>${cs.filter(c => c.estado === 'no_presentado').length}</b></td></tr></table>
+    <h3>Por barbero</h3><table>${porPel.map(([p, n, fa]) => `<tr><td><b style="color:${p.color}">${esc(p.nombre)}</b></td><td>${n} servicios</td><td><b>${euro(fa)}</b></td></tr>`).join('')}</table>
+    <h3>Servicios más hechos</h3><table>${top.map(([n, c]) => `<tr><td>${icono(n)} ${esc(n)}</td><td><b>${c}</b></td></tr>`).join('') || '<tr><td class="mut">Sin datos</td></tr>'}</table>
+    ${desglose}</div>`;
+  $$('[data-m]', $('#adm')).forEach(b => b.onclick = () => { I.infModo = b.dataset.m; admInformes(); });
+  $('#ia').onclick = () => mover(-1); $('#is').onclick = () => mover(1);
+  $('#ic').onclick = () => { const m = modal('<h2>Elige un día</h2><p class="mut">Se mostrará el día, su semana o su mes según lo que tengas marcado.</p><div id="mc"></div>'); calendario($('#mc', m), { sel: f, onPick: x => { I.infFecha = x; m.remove(); admInformes(); } }); };
+  $$('[data-dia]', $('#adm')).forEach(r => r.onclick = () => { I.infModo = 'dia'; I.infFecha = r.dataset.dia; admInformes(); });
 }
 
 init();
