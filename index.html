@@ -756,15 +756,46 @@ async function admServicios() {
   $('#sa').onclick = async () => { if (!$('#sn').value.trim()) return; await DB.ins('servicios', { nombre: $('#sn').value.trim(), duracion_min: +$('#sd').value || 30, precio: +$('#sp').value || 0, online: true, activo: true, orden: I.servicios.length + 1 }); admServicios(); };
 }
 
+const PALETA = ['#FFD400', '#FF9F1C', '#FF6B35', '#FF3B5C', '#FF3B8B', '#E040FB', '#9B5DE5', '#5B6CFF', '#00A8FF', '#00E0FF', '#00F5D4', '#22E07A', '#9EF01A', '#C0FF00', '#FFFFFF', '#B0B0C0', '#D4A373', '#8D6E63'];
+
+// Abre la gama de colores y devuelve el elegido (o null si se cierra)
+function elegirColor(actual, titulo = 'Elige un color') {
+  return new Promise(res => {
+    const m = modal(`<h2>${titulo}</h2>
+      <div style="display:grid;grid-template-columns:repeat(6,1fr);gap:10px">${PALETA.map(c => `<button data-col="${c}" style="aspect-ratio:1;border-radius:50%;border:${c.toLowerCase() === (actual || '').toLowerCase() ? '4px solid #fff' : '2px solid #30303a'};background:${c};cursor:pointer"></button>`).join('')}</div>
+      <label style="margin-top:16px">🎨 Otro color (gama completa)</label>
+      <div class="row" style="flex-wrap:nowrap"><input type="color" id="colx" value="${actual || '#FFD400'}" style="height:54px;padding:4px"><button class="btn" id="colok" style="flex:0">Usar</button></div>
+      <button class="btn sec full" id="colno" style="margin-top:12px">Cancelar</button>`);
+    const fin = v => { m.remove(); res(v); };
+    $$('[data-col]', m).forEach(b => b.onclick = () => fin(b.dataset.col));
+    $('#colok', m).onclick = () => fin($('#colx', m).value);
+    $('#colno', m).onclick = () => fin(null);
+  });
+}
+
 async function admPeluqueros() {
   await cargarBase();
-  $('#adm').innerHTML = `<div class="card"><h2>Barberos</h2><p class="mut">Desactiva a quien ya no trabaje (sus citas pasadas se conservan). Para vacaciones usa "Vacaciones y bloqueos".</p>
-    ${I.peluqueros.map(p => `<div class="row" data-id="${p.id}" style="margin-bottom:8px"><input type="color" data-k="color" value="${p.color}" style="flex:0;width:50px;padding:2px;height:42px"><input data-k="nombre" value="${esc(p.nombre)}"><input data-k="orden" type="number" value="${p.orden}" style="flex:0;width:70px" title="Orden">
-      <label style="flex:0;margin:0;white-space:nowrap"><input type="checkbox" data-k="activo" ${p.activo ? 'checked' : ''}> Activo</label></div>`).join('')}
-    <button class="btn" id="pg">Guardar cambios</button>
-    <h3>Añadir barbero</h3><div class="row"><input type="color" id="pc" value="#7fb77e" style="flex:0;width:50px;padding:2px;height:42px"><input id="pn" placeholder="Nombre"><button class="btn" id="pa" style="flex:0">Añadir</button></div></div>`;
+  const bola = (c, attrs) => `<button ${attrs} title="Cambiar color" style="flex:0 0 52px;width:52px;height:52px;border-radius:50%;background:${c};border:3px solid #fff;cursor:pointer;font-size:18px">🎨</button>`;
+  let nuevoColor = PALETA.find(c => !I.peluqueros.some(p => p.color.toLowerCase() === c.toLowerCase())) || '#22E07A';
+  $('#adm').innerHTML = `<div class="card"><h2>Barberos</h2><p class="mut">Toca el círculo de color para cambiar el color de cada barbero en la Agenda. Desactiva a quien ya no trabaje (sus citas pasadas se conservan).</p>
+    ${I.peluqueros.map(p => `<div data-id="${p.id}" style="border-bottom:1px solid var(--ln);padding:10px 0">
+      <div class="row" style="flex-wrap:nowrap">${bola(p.color, `data-bola="${p.id}"`)}<input data-k="nombre" value="${esc(p.nombre)}"></div>
+      <div class="row" style="margin-top:8px"><span class="pill" data-prev="${p.id}" style="flex:0;background:${p.color};color:#000;padding:8px 14px;font-size:14px">${esc(p.nombre)}</span>
+      <label style="flex:0;margin:0;white-space:nowrap">Orden <input data-k="orden" type="number" value="${p.orden}" style="width:70px;display:inline-block;padding:8px"></label>
+      <label style="flex:0;margin:0;white-space:nowrap"><input type="checkbox" data-k="activo" ${p.activo ? 'checked' : ''}> Activo</label></div>
+      <input type="hidden" data-k="color" value="${p.color}"></div>`).join('')}
+    <button class="btn full" id="pg" style="margin-top:12px">Guardar cambios</button>
+    <h3>Añadir barbero</h3><div class="row" style="flex-wrap:nowrap">${bola(nuevoColor, 'id="pc"')}<input id="pn" placeholder="Nombre"><button class="btn" id="pa" style="flex:0">Añadir</button></div></div>`;
+  $$('[data-bola]', $('#adm')).forEach(b => b.onclick = async () => {
+    const id = b.dataset.bola, fila = $(`[data-id="${id}"]`, $('#adm'));
+    const c = await elegirColor($('[data-k=color]', fila).value, 'Color de ' + esc($('[data-k=nombre]', fila).value));
+    if (!c) return;
+    $('[data-k=color]', fila).value = c; b.style.background = c; $(`[data-prev="${id}"]`, $('#adm')).style.background = c;
+    await DB.upd('peluqueros', +id, { color: c }); toast('🎨 Color guardado');
+  });
+  $('#pc').onclick = async () => { const c = await elegirColor(nuevoColor); if (c) { nuevoColor = c; $('#pc').style.background = c; } };
   $('#pg').onclick = async () => { for (const r of $$('[data-id]', $('#adm'))) { const v = k => $(`[data-k=${k}]`, r); await DB.upd('peluqueros', +r.dataset.id, { nombre: v('nombre').value, color: v('color').value, orden: +v('orden').value, activo: v('activo').checked }); } toast('Guardado'); admPeluqueros(); };
-  $('#pa').onclick = async () => { if (!$('#pn').value.trim()) return; await DB.ins('peluqueros', { nombre: $('#pn').value.trim(), color: $('#pc').value, activo: true, orden: I.peluqueros.length + 1 }); admPeluqueros(); };
+  $('#pa').onclick = async () => { if (!$('#pn').value.trim()) return toast('Pon el nombre'); await DB.ins('peluqueros', { nombre: $('#pn').value.trim(), color: nuevoColor, activo: true, orden: I.peluqueros.length + 1 }); toast('Barbero añadido'); admPeluqueros(); };
 }
 
 async function admHorario() {
